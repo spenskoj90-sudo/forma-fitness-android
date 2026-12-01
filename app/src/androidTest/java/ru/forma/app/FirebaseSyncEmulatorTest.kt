@@ -1,5 +1,6 @@
 package ru.forma.app
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -228,11 +229,7 @@ class FirebaseSyncEmulatorTest {
     @Test fun verifiedAccountsDeliverWithoutLeakingAcrossSignOutOrAccountSwitch() = runBlocking {
         withTimeout(90_000) {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val app = FirebaseApp.initializeApp(context, FirebaseOptions.Builder()
-                .setProjectId(projectId)
-                .setApplicationId("1:123456789012:android:1234567890123456")
-                .setApiKey("demo-forma-emulator-key")
-                .build(), "forma-emulator-${UUID.randomUUID()}")
+            val app = initializeEmulatorApp(context)
             val auth = FirebaseAuth.getInstance(app).apply { useEmulator(emulatorHost, 9099) }
             val firestore = FirebaseFirestore.getInstance(app).apply { useEmulator(emulatorHost, 8080) }
             val account = FirebaseAccount(app)
@@ -346,7 +343,7 @@ class FirebaseSyncEmulatorTest {
                 )
                 assertEquals(SyncDeliveryStep.EMPTY, coordinator.deliverOne())
                 assertTrue(checkNotNull(remote.read(restored, tombstone)).tombstone)
-                verifyCloudRestore(context, restored, profile, db, identity, remote)
+                verifyCloudRestore(context, profile, app, account, db, secondEmail, password)
                 account.sendPasswordReset(firstEmail)
             } finally {
                 db.close()
@@ -359,9 +356,14 @@ class FirebaseSyncEmulatorTest {
     }
 
     private suspend fun verifyCloudRestore(
-        context: android.content.Context, lease: VerifiedSyncLease, original: Profile, db: FormaDatabase,
-        identity: FirebaseSyncIdentity, remote: FirestoreSyncRemote,
+        context: Context, original: Profile, app: FirebaseApp, account: FirebaseAccount,
+        db: FormaDatabase, otherEmail: String, password: String,
     ) {
+        val identity = account.identity
+        val lease = checkNotNull(identity.currentLease())
+        val ownerEmail = checkNotNull(account.verifiedEmail(lease))
+        val remote = account.firestoreTransport()
+        val firestore = FirebaseFirestore.getInstance(app)
         val repo = ProfileRepository(db)
         val measurement = Measurement(dateMs = 2_000L, values = mapOf("weight" to 76.0))
         val session = startSession(original.id, generateProgram(original).first(), 2_000L)
@@ -369,27 +371,51 @@ class FirebaseSyncEmulatorTest {
             finishSession(it.copy(measurements = listOf(measurement)), stopSession(session, now = 3_000L), 3_000L)
         }
         assertEquals(DeliveryBatchResult.COMPLETE, CloudDeliveryBatch(db, identity, remote).run())
+
+        val secondApp = initializeEmulatorApp(context)
+        FirebaseAuth.getInstance(secondApp).useEmulator(emulatorHost, 9099)
+        val secondFirestore = FirebaseFirestore.getInstance(secondApp).apply { useEmulator(emulatorHost, 8080) }
+        val secondAccount = FirebaseAccount(secondApp)
+        val secondIdentity = secondAccount.identity
+        val secondRemote = secondAccount.firestoreTransport()
         val fresh = Room.inMemoryDatabaseBuilder(context, FormaDatabase::class.java).build()
         try {
-            val restorer = CloudProfileRestorer(fresh, identity, remote)
-            assertEquals(listOf(CloudProfileChoice(original.id, original.name)), restorer.list(lease))
-            assertEquals(CloudRestoreResult(restored = 3), restorer.restore(lease, original.id))
+            assertEquals(AccountSession.SIGNED_OUT, secondAccount.currentSession)
+            secondAccount.signIn(ownerEmail, password)
+            val secondLease = checkNotNull(secondIdentity.currentLease())
+            assertEquals(lease.uid, secondLease.uid)
+            val restorer = CloudProfileRestorer(fresh, secondIdentity, secondRemote)
+            val secondDelivery = CloudDeliveryBatch(fresh, secondIdentity, secondRemote)
+            assertEquals(listOf(CloudProfileChoice(original.id, original.name)), restorer.list(secondLease))
+            assertEquals(CloudRestoreResult(restored = 3), restorer.restore(secondLease, original.id))
             val newRepository = ProfileRepository(fresh)
             val downloaded = checkNotNull(newRepository.load(original.id))
             assertEquals(listOf(measurement), downloaded.measurements)
             assertEquals(session.id, downloaded.history.single().id)
             assertNull(ProfileRepository.forGuest(fresh).load(original.id))
             assertNull(fresh.sync().nextPendingForAccount(lease.uid))
-            assertEquals(CloudRestoreResult(), restorer.restore(lease, original.id))
+            assertEquals(CloudRestoreResult(), restorer.restore(secondLease, original.id))
 
-            // Two Room stores edit the same record from the restored revision.
+            // Both clients queue an edit from the same revision while disconnected.
             val local = measurement.copy(values = mapOf("weight" to 75.0))
             val otherDevice = measurement.copy(values = mapOf("weight" to 77.0))
-            repo.mutateForVerifiedAccount(original.id, lease, identity) { it.copy(measurements = listOf(local)) }
-            newRepository.mutateForVerifiedAccount(original.id, lease, identity) {
-                it.copy(measurements = listOf(otherDevice))
+            firestore.disableNetwork().await()
+            try {
+                secondFirestore.disableNetwork().await()
+                repo.mutateForVerifiedAccount(original.id, lease, identity) { it.copy(measurements = listOf(local)) }
+                newRepository.mutateForVerifiedAccount(original.id, secondLease, secondIdentity) {
+                    it.copy(measurements = listOf(otherDevice))
+                }
+                val localEdit = checkNotNull(db.sync().nextPendingForAccount(lease.uid))
+                val secondEdit = checkNotNull(fresh.sync().nextPendingForAccount(secondLease.uid))
+                assertEquals(localEdit.revision, secondEdit.revision)
+                assertNotEquals(localEdit.opId, secondEdit.opId)
+                secondFirestore.enableNetwork().await()
+                assertEquals(DeliveryBatchResult.COMPLETE, secondDelivery.run())
+                assertEquals(localEdit, db.sync().nextPendingForAccount(lease.uid))
+            } finally {
+                firestore.enableNetwork().await()
             }
-            assertEquals(DeliveryBatchResult.COMPLETE, CloudDeliveryBatch(fresh, identity, remote).run())
             assertEquals(CloudRestoreResult(conflicts = 1),
                 CloudProfileRestorer(db, identity, remote).restore(lease, original.id))
             assertEquals(listOf(local), repo.load(original.id)?.measurements)
@@ -404,10 +430,10 @@ class FirebaseSyncEmulatorTest {
             assertTrue(olderPreview.canKeepDevice)
             assertEquals(restoreJson.encodeToString(local.cloudPayload()), olderPreview.localSnapshot)
             val latestOtherDevice = measurement.copy(values = mapOf("weight" to 78.0))
-            newRepository.mutateForVerifiedAccount(original.id, lease, identity) {
+            newRepository.mutateForVerifiedAccount(original.id, secondLease, secondIdentity) {
                 it.copy(measurements = listOf(latestOtherDevice))
             }
-            assertEquals(DeliveryBatchResult.COMPLETE, CloudDeliveryBatch(fresh, identity, remote).run())
+            assertEquals(DeliveryBatchResult.COMPLETE, secondDelivery.run())
             assertTrue(runCatching { resolver.resolve(lease, olderPreview, CloudConflictChoice.DEVICE) }
                 .exceptionOrNull() is CloudRemoteChanged)
             assertTrue(resolver.archives(lease).isEmpty())
@@ -422,7 +448,7 @@ class FirebaseSyncEmulatorTest {
             assertEquals(DeliveryBatchResult.COMPLETE, CloudDeliveryBatch(db, identity, remote).run())
             assertTrue(resolver.reviews(lease).isEmpty())
 
-            val reconcile = CloudInboundReconciler(fresh, identity, remote, restorer)
+            val reconcile = CloudInboundReconciler(fresh, secondIdentity, secondRemote, restorer)
             val completedBefore = checkNotNull(newRepository.load(original.id)).history
             assertEquals(DeliveryBatchResult.COMPLETE, reconcile.run())
             assertEquals(listOf(local), newRepository.load(original.id)?.measurements)
@@ -430,22 +456,56 @@ class FirebaseSyncEmulatorTest {
             assertNotNull(firstCursor)
             repo.mutateForVerifiedAccount(original.id, lease, identity) { it.copy(measurements = emptyList()) }
             assertEquals(DeliveryBatchResult.COMPLETE, CloudDeliveryBatch(db, identity, remote).run())
-            val downloadedResolver = CloudConflictResolver(fresh, identity, remote)
+            val downloadedResolver = CloudConflictResolver(fresh, secondIdentity, secondRemote)
             assertEquals(DeliveryBatchResult.COMPLETE, reconcile.run())
             assertNotEquals(firstCursor, fresh.syncReview().cursor(lease.uid, original.id, "measurement"))
-            val deletion = downloadedResolver.preview(lease, downloadedResolver.reviews(lease).single())
+            val deletion = downloadedResolver.preview(secondLease, downloadedResolver.reviews(secondLease).single())
             assertFalse(deletion.canKeepDevice)
             assertTrue(deletion.canUseCloud)
             assertEquals(listOf(local), newRepository.load(original.id)?.measurements)
-            downloadedResolver.resolve(lease, deletion, CloudConflictChoice.CLOUD)
+            downloadedResolver.resolve(secondLease, deletion, CloudConflictChoice.CLOUD)
             assertTrue(checkNotNull(newRepository.load(original.id)).measurements.isEmpty())
             assertEquals(completedBefore, newRepository.load(original.id)?.history)
-            assertEquals(restoreJson.encodeToString(local.cloudPayload()), downloadedResolver.archives(lease).single().localSnapshot)
-            assertTrue(downloadedResolver.reviews(lease).isEmpty())
+            assertEquals(restoreJson.encodeToString(local.cloudPayload()),
+                downloadedResolver.archives(secondLease).single().localSnapshot)
+            assertTrue(downloadedResolver.reviews(secondLease).isEmpty())
+
+            secondAccount.signOut()
+            secondAccount.signIn(otherEmail, password)
+            val otherLease = checkNotNull(secondIdentity.currentLease())
+            assertNotEquals(lease.uid, otherLease.uid)
+            assertEquals(VerifiedAccountProfiles(otherLease, emptyList()),
+                newRepository.profilesForVerifiedAccount(secondIdentity))
+            val ownerPath = "accounts/${lease.uid}/profiles/${original.id}"
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            expectFirestoreError(FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                secondFirestore.document(ownerPath).get(Source.SERVER).await()
+            }
+            assertTrue(firestore.document(ownerPath).get(Source.SERVER).await().exists())
+            secondAccount.signOut()
+            secondAccount.signIn(ownerEmail, password)
+            val reopened = checkNotNull(newRepository.profilesForVerifiedAccount(secondIdentity))
+            val retainedProfile = reopened.profiles.single()
+            assertNotEquals(secondLease, reopened.lease)
+            assertEquals(original.id, retainedProfile.id)
+            assertEquals(completedBefore, retainedProfile.history)
+            assertTrue(retainedProfile.measurements.isEmpty())
         } finally {
             fresh.close()
+            secondAccount.signOut()
+            secondIdentity.close()
+            secondFirestore.terminate().await()
+            secondApp.delete()
         }
     }
+
+    private fun initializeEmulatorApp(context: Context): FirebaseApp = FirebaseApp.initializeApp(
+        context, FirebaseOptions.Builder()
+            .setProjectId(projectId)
+            .setApplicationId("1:123456789012:android:1234567890123456")
+            .setApiKey("demo-forma-emulator-key")
+            .build(), "forma-emulator-${UUID.randomUUID()}",
+    )
 
     private suspend fun verifyEmail(auth: FirebaseAuth, email: String) {
         val code = withContext(Dispatchers.IO) {
