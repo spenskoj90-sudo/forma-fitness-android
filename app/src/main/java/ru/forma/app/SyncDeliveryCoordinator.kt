@@ -55,7 +55,7 @@ private fun SyncOutboxRow.hasSafeCloudIdentity(uid:String):Boolean =
  }
 
 internal enum class SyncDeliveryStep {
- NO_AUTH, EMPTY, SESSION_CHANGED, CONFLICT, RETRY, ACKED
+ NO_AUTH, EMPTY, SESSION_CHANGED, PARENT_ADVANCED, CONFLICT, RETRY, ACKED
 }
 
 /**
@@ -92,7 +92,24 @@ internal class SyncDeliveryCoordinator(
     !ackedParent.hasSafeCloudIdentity(lease.uid)) return park(lease, row)
    val observed = remote.read(lease, ackedParent)
    if (identity.currentLease() != lease) return SyncDeliveryStep.SESSION_CHANGED
-   if (observed?.matches(ackedParent) != true) return park(lease, row)
+   if (observed?.matches(ackedParent) != true) {
+    // Another device may have advanced the same verified parent while this
+    // device created a brand-new child. Keep that child pending until inbound
+    // reconciliation records the newer parent receipt; parking it here would
+    // leave a remote-absent workout/measurement with no resolvable cloud side.
+    if (observed != null && !observed.tombstone &&
+     observed.validFor(lease, row.profileId, "profile") &&
+     observed.recordId == row.profileId &&
+     observed.revision > ackedParent.revision) {
+     if (identity.currentLease() != lease) return SyncDeliveryStep.SESSION_CHANGED
+     val deferred=dao.deferExactForParent(
+      lease.uid,row.opId,row.profileId,row.kind,row.recordId,
+      row.revision,row.snapshot,row.tombstone
+     )
+     return if (deferred==1) SyncDeliveryStep.PARENT_ADVANCED else SyncDeliveryStep.RETRY
+    }
+    return park(lease, row)
+   }
    observed
   }
   if (identity.currentLease() != lease) return SyncDeliveryStep.SESSION_CHANGED

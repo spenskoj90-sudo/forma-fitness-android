@@ -121,6 +121,7 @@ internal class CloudProfileRestorer(
                 decide(dao, bundle.parent, local?.let { restoreJson.encodeToString(it.cloudPayload()) }, incremental)
             if (parentDecision == RestoreDecision.CONFLICT) {
                 if (local != null && binding != null) review.mark(bundle.parent.reviewKey())
+                dao.blockWaitingChildren(lease.uid,id)
                 requireLease(lease)
                 return@withTransaction CloudRestoreResult(conflicts = 1)
             }
@@ -138,6 +139,7 @@ internal class CloudProfileRestorer(
             var conflicts = 0
             if (parentDecision == RestoreDecision.ACCEPT) {
                 recordReceipt(dao, bundle.parent)
+                dao.resumeParentBlockedChildren(lease.uid,id)
                 if (local == null || local.cloudPayload() != profile.cloudPayload()) restored++
             }
             suspend fun merge(record: SyncRemoteEcho, current: String?, materialize: () -> Unit) {

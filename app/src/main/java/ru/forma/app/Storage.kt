@@ -145,6 +145,14 @@ class ProfileRepository private constructor(
     require(identity.currentLease()==lease){"Account session changed during consent"}
     return@withTransaction
    }
+   // Validate all legacy history before the binding becomes durable. A v1
+   // record rejected by Firestore Rules must not become the oldest permanent
+   // outbox row and starve every later valid edit for this account. The active
+   // session remains local and is intentionally excluded from this snapshot.
+   validateBackup(Backup(profiles=listOf(profile.copy(active=null))))
+   require(profile.history.all{it.day.explanation.length<=4000}){
+    "Описание тренировки превышает лимит облачной синхронизации"
+   }
    db.sync().bindForVerifiedConsent(SyncBindingRow(profileId,lease.uid,consentAtMs))
    enqueueBoundChanges(db,null,profile,json)
    // Roll back binding and all initial historical rows if sign-out,

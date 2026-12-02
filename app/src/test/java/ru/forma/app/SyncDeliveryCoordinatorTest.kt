@@ -2,6 +2,7 @@ package ru.forma.app
 
 import androidx.room.Room
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -291,6 +292,77 @@ class SyncDeliveryCoordinatorTest {
    assertEquals(1,remote.writes)
    assertEquals(2,db.sync().totalRows())
    assertEquals(1,repo.load("a")!!.measurements.size)
+  }finally{db.close()}
+ }
+
+ @Test fun newerRemoteParentDefersOnlyItsChildAndResumesAfterReconciliation():Unit=runBlocking {
+  val db=Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(),FormaDatabase::class.java).build()
+  try {
+   val repo=ProfileRepository(db)
+   repo.saveProfile(Profile(id="a",name="Alice"))
+   repo.saveProfile(Profile(id="z",name="Other"))
+   repo.bindAndQueueInitialSnapshotForVerifiedConsent("a",fixtureIdentity("uid-A"),100L)
+   repo.bindAndQueueInitialSnapshotForVerifiedConsent("z",fixtureIdentity("uid-A"),200L)
+   val identity=SyntheticIdentity(VerifiedSyncLease("uid-A",1L))
+   val remote=FakeRemote()
+   val coord=SyncDeliveryCoordinator(db,identity,remote)
+   assertEquals(SyncDeliveryStep.ACKED,coord.deliverOne())
+   assertEquals(SyncDeliveryStep.ACKED,coord.deliverOne())
+   val parentV1=db.sync().latestAcknowledgedProfileForAccount("uid-A","a")!!
+
+   val childA=Measurement(id="waist-a",dateMs=1000L,values=mapOf("waist" to 80.0))
+   val childA2=Measurement(id="chest-a",dateMs=1000L,values=mapOf("chest" to 100.0))
+   val childZ=Measurement(id="waist-z",dateMs=1000L,values=mapOf("waist" to 81.0))
+   repo.mutate("a"){it.copy(measurements=listOf(childA,childA2))}
+   repo.mutate("z"){it.copy(measurements=listOf(childZ))}
+   val pendingA=db.sync().nextPendingForAccount("uid-A")!!
+   assertEquals("a",pendingA.profileId)
+   assertEquals("measurement",pendingA.kind)
+   val otherAId=listOf(childA.id,childA2.id).single{it!=pendingA.recordId}
+   val pendingA2=db.sync().headForAccount("uid-A","a","measurement",otherAId)!!
+   val remoteProfileV2=Profile(id="a",name="Alice from other device")
+   val parentV2=remote.stored(parentV1)!!.copy(
+    revision=2,opId="other-device-parent-v2",
+    snapshot=restoreJson.encodeToString(remoteProfileV2.cloudPayload())
+   )
+   remote.overwrite(parentV1,parentV2)
+
+   // The batch persists a parent-reconciliation marker, skips only profile A,
+   // and still delivers the independent profile Z before requesting inbound.
+   assertEquals(DeliveryBatchResult.RECONCILE,CloudDeliveryBatch(db,identity,remote).run())
+   assertNull(remote.stored(pendingA))
+   assertEquals("PENDING",db.sync().headForAccount(
+    "uid-A","a","measurement",otherAId
+   )?.state)
+   assertNull(remote.stored(pendingA2))
+   val deliveredZ=db.sync().headForAccount("uid-A","z","measurement","waist-z")!!
+   assertEquals("ACKED",deliveredZ.state)
+   assertNotNull(remote.stored(deliveredZ))
+   assertNull(db.sync().nextPendingForAccount("uid-A"))
+   assertEquals(listOf("a"),db.sync().waitingParentProfileIds("uid-A"))
+   assertTrue(db.sync().conflictsForAccount("uid-A").isEmpty())
+
+   val unusedRestoreRemote=object:AuthenticatedProfileRestore {
+    override suspend fun listProfiles(lease:VerifiedSyncLease)=emptyList<CloudProfileChoice>()
+    override suspend fun readProfile(lease:VerifiedSyncLease,id:String):RemoteProfileBundle?=null
+   }
+   val changes=BoundCloudChanges(
+    RemoteProfileBundle(parentV2,emptyList(),emptyList()),emptyList(),false
+   )
+   assertEquals(
+    CloudRestoreResult(restored=1,changesApplied=true),
+    CloudProfileRestorer(db,identity,unusedRestoreRemote).applyChanges(
+     identity.active!!,"a",changes
+    )
+   )
+   assertEquals("Alice from other device",repo.load("a")!!.name)
+   assertEquals(listOf(childA,childA2),repo.load("a")!!.measurements)
+   assertTrue(db.sync().waitingParentProfileIds("uid-A").isEmpty())
+   assertEquals(DeliveryBatchResult.COMPLETE,CloudDeliveryBatch(db,identity,remote).run())
+   assertEquals(pendingA.opId,remote.stored(pendingA)?.opId)
+   assertEquals(pendingA2.opId,remote.stored(pendingA2)?.opId)
+   assertNull(db.sync().nextPendingForAccount("uid-A"))
+   assertTrue(db.sync().conflictsForAccount("uid-A").isEmpty())
   }finally{db.close()}
  }
 

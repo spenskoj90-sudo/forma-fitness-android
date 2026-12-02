@@ -28,10 +28,14 @@ internal class CloudInboundReconciler(
         val lease = identity.currentLease() ?: return DeliveryBatchResult.COMPLETE
         val review = database.syncReview()
         val profiles = database.sync().existingProfileIds(lease.uid)
+        val waiting = database.sync().waitingParentProfileIds(lease.uid)
         val last = review.cursor(lease.uid, "", "rotation")?.recordId
-        val start = profiles.indexOfFirst { last == null || it > last }.coerceAtLeast(0)
-        val batch = (profiles.drop(start) + profiles.take(start)).take(4)
-        var hasMore = false
+        fun rotate(items:List<String>):List<String> {
+            val start=items.indexOfFirst{last==null||it>last}.coerceAtLeast(0)
+            return items.drop(start)+items.take(start)
+        }
+        val batch=(rotate(waiting)+rotate(profiles.filterNot(waiting::contains))).distinct().take(4)
+        var hasMore = waiting.size > batch.count(waiting::contains)
         var blocked = false
         for (id in batch) {
             if (identity.currentLease() != lease) return DeliveryBatchResult.COMPLETE
@@ -43,6 +47,12 @@ internal class CloudInboundReconciler(
                     val result = restorer.applyChanges(lease, id, changes)
                     // A conflicted parent leaves its child cursor parked.
                     hasMore = hasMore || (result.changesApplied && changes.hasMore)
+                } else if (id in waiting) {
+                    database.withTransaction {
+                        if (identity.currentLease() != lease) throw LocalWorkoutAccessRevoked()
+                        database.sync().blockWaitingChildren(lease.uid,id)
+                        review.mark(SyncReviewRow(lease.uid,id,"profile",id))
+                    }
                 }
             } catch (revoked: LocalWorkoutAccessRevoked) {
                 throw revoked

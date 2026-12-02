@@ -22,16 +22,26 @@ internal class CloudSyncRuntime(
         scheduler.enqueue().await()
     }
 
-    suspend fun deliver(): DeliveryBatchResult = runVerifiedBatch { identity ->
-        CloudDeliveryBatch(database, identity, remote).run()
+    suspend fun deliver(): DeliveryBatchResult {
+        val result = runVerifiedBatch { identity -> CloudDeliveryBatch(database, identity, remote).run() }
+        val lease=account.identity.localLease()
+        if (result == DeliveryBatchResult.RECONCILE ||
+            (lease!=null && database.sync().waitingParentProfileIds(lease.uid).isNotEmpty())) {
+            scheduler.enqueueReconciliation().await()
+        }
+        return result
     }
 
     suspend fun enqueueReconciliation() {
         scheduler.enqueueReconciliation().await()
     }
 
-    suspend fun reconcile(): DeliveryBatchResult = runVerifiedBatch { identity ->
-        CloudInboundReconciler(database, identity, remote, CloudProfileRestorer(database, identity, remote)).run()
+    suspend fun reconcile(): DeliveryBatchResult {
+        val result = runVerifiedBatch { identity ->
+            CloudInboundReconciler(database, identity, remote, CloudProfileRestorer(database, identity, remote)).run()
+        }
+        if (result == DeliveryBatchResult.COMPLETE) scheduler.enqueue().await()
+        return result
     }
 
     private suspend fun runVerifiedBatch(run: suspend (VerifiedSyncIdentity) -> DeliveryBatchResult): DeliveryBatchResult =

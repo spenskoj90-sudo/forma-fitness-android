@@ -94,6 +94,9 @@ internal class CloudConflictResolver(
                     ))
                 }
             }
+            if (cloud.kind == "profile") {
+                dao.resumeParentBlockedChildren(lease.uid,cloud.profileId)
+            }
             review.clear(lease.uid, cloud.profileId, cloud.kind, cloud.recordId)
             requireLease(lease)
         }

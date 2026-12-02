@@ -43,7 +43,7 @@ data class SyncOutboxCounts(
 @Dao interface SyncOutboxDao {
  @Query("SELECT MAX(rowid) FROM sync_outbox WHERE accountUid=:uid AND state='PENDING'")
  fun outboxInsertWatermark(uid:String):Flow<Long?>
- @Query("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN state='PENDING' THEN 1 ELSE 0 END), 0) AS pending, COALESCE(SUM(CASE WHEN state='CONFLICT' THEN 1 ELSE 0 END), 0) AS conflicts, COALESCE(SUM(CASE WHEN state='ACKED' THEN 1 ELSE 0 END), 0) AS acknowledged FROM sync_outbox WHERE accountUid=:uid")
+ @Query("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN state IN ('PENDING','WAITING_PARENT','BLOCKED_PARENT') THEN 1 ELSE 0 END), 0) AS pending, COALESCE(SUM(CASE WHEN state='CONFLICT' THEN 1 ELSE 0 END), 0) AS conflicts, COALESCE(SUM(CASE WHEN state='ACKED' THEN 1 ELSE 0 END), 0) AS acknowledged FROM sync_outbox WHERE accountUid=:uid")
  suspend fun countsForVerifiedAccount(uid:String):SyncOutboxCounts
 
  @Query("SELECT * FROM sync_bindings WHERE profileId=:profileId")
@@ -64,10 +64,21 @@ data class SyncOutboxCounts(
  // conflict. A conflicting parent profile also blocks all its nested data:
  // uploading a child below a divergent remote parent could mix histories.
  // Other independent profiles remain eligible for progress.
- @Query("SELECT * FROM sync_outbox AS current WHERE current.state='PENDING' AND current.accountUid=:uid AND NOT EXISTS (SELECT 1 FROM sync_outbox AS older WHERE older.accountUid=current.accountUid AND older.profileId=current.profileId AND older.kind=current.kind AND older.recordId=current.recordId AND older.revision<current.revision AND older.state='CONFLICT') AND (current.kind='profile' OR NOT EXISTS (SELECT 1 FROM sync_outbox AS blockedProfile WHERE blockedProfile.accountUid=current.accountUid AND blockedProfile.profileId=current.profileId AND blockedProfile.kind='profile' AND blockedProfile.state='CONFLICT')) ORDER BY current.profileId,CASE WHEN current.kind='profile' AND current.tombstone=0 THEN 0 WHEN current.kind='profile' THEN 2 ELSE 1 END,current.kind,current.recordId,current.revision")
+ @Query("SELECT * FROM sync_outbox AS current WHERE current.state='PENDING' AND current.accountUid=:uid AND NOT EXISTS (SELECT 1 FROM sync_outbox AS older WHERE older.accountUid=current.accountUid AND older.profileId=current.profileId AND older.kind=current.kind AND older.recordId=current.recordId AND older.revision<current.revision AND older.state='CONFLICT') AND (current.kind='profile' OR (NOT EXISTS (SELECT 1 FROM sync_outbox AS blockedProfile WHERE blockedProfile.accountUid=current.accountUid AND blockedProfile.profileId=current.profileId AND blockedProfile.kind='profile' AND blockedProfile.state='CONFLICT') AND NOT EXISTS (SELECT 1 FROM sync_outbox AS parentGate WHERE parentGate.accountUid=current.accountUid AND parentGate.profileId=current.profileId AND parentGate.state IN ('WAITING_PARENT','BLOCKED_PARENT')))) ORDER BY current.profileId,CASE WHEN current.kind='profile' AND current.tombstone=0 THEN 0 WHEN current.kind='profile' THEN 2 ELSE 1 END,current.kind,current.recordId,current.revision")
  suspend fun pendingForAccount(uid:String):List<SyncOutboxRow>
- @Query("SELECT * FROM sync_outbox AS current WHERE current.state='PENDING' AND current.accountUid=:uid AND NOT EXISTS (SELECT 1 FROM sync_outbox AS older WHERE older.accountUid=current.accountUid AND older.profileId=current.profileId AND older.kind=current.kind AND older.recordId=current.recordId AND older.revision<current.revision AND older.state='CONFLICT') AND (current.kind='profile' OR NOT EXISTS (SELECT 1 FROM sync_outbox AS blockedProfile WHERE blockedProfile.accountUid=current.accountUid AND blockedProfile.profileId=current.profileId AND blockedProfile.kind='profile' AND blockedProfile.state='CONFLICT')) ORDER BY current.profileId,CASE WHEN current.kind='profile' AND current.tombstone=0 THEN 0 WHEN current.kind='profile' THEN 2 ELSE 1 END,current.kind,current.recordId,current.revision LIMIT 1")
+ @Query("SELECT * FROM sync_outbox AS current WHERE current.state='PENDING' AND current.accountUid=:uid AND NOT EXISTS (SELECT 1 FROM sync_outbox AS older WHERE older.accountUid=current.accountUid AND older.profileId=current.profileId AND older.kind=current.kind AND older.recordId=current.recordId AND older.revision<current.revision AND older.state='CONFLICT') AND (current.kind='profile' OR (NOT EXISTS (SELECT 1 FROM sync_outbox AS blockedProfile WHERE blockedProfile.accountUid=current.accountUid AND blockedProfile.profileId=current.profileId AND blockedProfile.kind='profile' AND blockedProfile.state='CONFLICT') AND NOT EXISTS (SELECT 1 FROM sync_outbox AS parentGate WHERE parentGate.accountUid=current.accountUid AND parentGate.profileId=current.profileId AND parentGate.state IN ('WAITING_PARENT','BLOCKED_PARENT')))) ORDER BY current.profileId,CASE WHEN current.kind='profile' AND current.tombstone=0 THEN 0 WHEN current.kind='profile' THEN 2 ELSE 1 END,current.kind,current.recordId,current.revision LIMIT 1")
  suspend fun nextPendingForAccount(uid:String):SyncOutboxRow?
+ @Query("UPDATE sync_outbox SET state='WAITING_PARENT' WHERE state='PENDING' AND accountUid=:uid AND opId=:opId AND profileId=:profileId AND kind=:kind AND recordId=:recordId AND revision=:revision AND snapshot=:snapshot AND tombstone=:tombstone")
+ suspend fun deferExactForParent(
+  uid:String,opId:String,profileId:String,kind:String,recordId:String,
+  revision:Int,snapshot:String,tombstone:Boolean
+ ):Int
+ @Query("SELECT DISTINCT profileId FROM sync_outbox WHERE accountUid=:uid AND state='WAITING_PARENT' ORDER BY profileId")
+ suspend fun waitingParentProfileIds(uid:String):List<String>
+ @Query("UPDATE sync_outbox SET state='BLOCKED_PARENT' WHERE accountUid=:uid AND profileId=:profileId AND state='WAITING_PARENT'")
+ suspend fun blockWaitingChildren(uid:String,profileId:String):Int
+ @Query("UPDATE sync_outbox SET state='PENDING' WHERE accountUid=:uid AND profileId=:profileId AND state IN ('WAITING_PARENT','BLOCKED_PARENT')")
+ suspend fun resumeParentBlockedChildren(uid:String,profileId:String):Int
  // ACK is permitted only AFTER the authenticated adapter has read back
  // an exact remote opId/revision/payload/tombstone for this verified UID.
  // This Room transition records the locally verified server echo.

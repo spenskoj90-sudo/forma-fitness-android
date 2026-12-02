@@ -425,6 +425,59 @@ class SyncOutboxTest {
    assertEquals(corrupt,repo.load("offline"))
   }finally{db.close()}
  }
+
+ @Test fun malformedLegacyWorkoutCannotBindOrStarveTheOutbox():Unit=runBlocking {
+  val db=Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(),FormaDatabase::class.java).build()
+  try {
+   val repo=ProfileRepository(db)
+   val profile=Profile(id="offline",name="Legacy")
+   val day=generateProgram(profile).first()
+   val malformed=Workout(
+    id="legacy-workout",day=day,startedMs=2_000L,finishedMs=1_000L,
+    sets=emptyList(),status=Phase.STOPPED
+   )
+   val stored=profile.copy(history=listOf(malformed))
+   // Simulate v1 JSON that predates the stricter workout-time invariant.
+   db.profiles().put(ProfileRow(stored.id,stored.name,
+    kotlinx.serialization.json.Json.encodeToString(Profile.serializer(),stored)))
+
+   val error=runCatching {
+    repo.bindAndQueueInitialSnapshotForVerifiedConsent(
+     stored.id,fixtureIdentity("uid-A"),3_000L
+    )
+   }.exceptionOrNull()
+   assertTrue(error is IllegalArgumentException)
+   assertNull(db.sync().binding(stored.id))
+   assertEquals(0,db.sync().totalRows())
+   assertEquals(stored,repo.load(stored.id))
+  }finally{db.close()}
+ }
+
+ @Test fun cloudExplanationLimitDoesNotBreakPortableOfflineBackups():Unit=runBlocking {
+  val db=Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(),FormaDatabase::class.java).build()
+  try {
+   val repo=ProfileRepository(db)
+   val profile=Profile(id="offline",name="Portable")
+   val stopped=stopSession(startSession(profile.id,generateProgram(profile).first(),1_000L),false,1_100L)
+   val saved=finishSession(profile,stopped,1_200L)
+   val legacy=saved.copy(history=listOf(saved.history.single().copy(
+    day=saved.history.single().day.copy(explanation="x".repeat(4_001))
+   )))
+   val backup=encodeBackup(Backup(profiles=listOf(legacy)))
+   assertEquals(legacy,decodeBackup(backup).profiles.single())
+   repo.saveProfile(legacy)
+
+   assertTrue(runCatching {
+    repo.bindAndQueueInitialSnapshotForVerifiedConsent(
+     legacy.id,fixtureIdentity("uid-A"),3_000L
+    )
+   }.exceptionOrNull() is IllegalArgumentException)
+   assertNull(db.sync().binding(legacy.id))
+   assertEquals(0,db.sync().totalRows())
+   assertEquals(legacy,repo.load(legacy.id))
+   assertEquals(legacy,decodeBackup(repo.exportBackup(legacy.id)).profiles.single())
+  }finally{db.close()}
+ }
  @Test fun switchingVerifiedLeaseDuringInitialConsentRollsBackAllRows():Unit=runBlocking {
   val db=Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(),FormaDatabase::class.java).build()
   try {

@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
-internal enum class DeliveryBatchResult { COMPLETE, RETRY, BLOCKED }
+internal enum class DeliveryBatchResult { COMPLETE, RECONCILE, RETRY, BLOCKED }
 
 /** Bind an entire drain to its first verified account, even when every record rechecks auth. */
 internal class CloudDeliveryBatch(
@@ -40,15 +40,17 @@ internal class CloudDeliveryBatch(
             override suspend fun currentLease() = identity.currentLease()?.takeIf { it == expected }
         }
         val sender = SyncDeliveryCoordinator(database, pinned, remote)
+        var reconcile = false
         repeat(32) {
             when (sender.deliverOne()) {
                 SyncDeliveryStep.NO_AUTH, SyncDeliveryStep.SESSION_CHANGED, SyncDeliveryStep.EMPTY ->
-                    return DeliveryBatchResult.COMPLETE
+                    return if (reconcile) DeliveryBatchResult.RECONCILE else DeliveryBatchResult.COMPLETE
+                SyncDeliveryStep.PARENT_ADVANCED -> reconcile = true
                 SyncDeliveryStep.RETRY -> return DeliveryBatchResult.RETRY
                 SyncDeliveryStep.ACKED, SyncDeliveryStep.CONFLICT -> Unit
             }
         }
-        return DeliveryBatchResult.RETRY
+        return if (reconcile) DeliveryBatchResult.RECONCILE else DeliveryBatchResult.RETRY
     }
 }
 
@@ -146,6 +148,7 @@ class CloudDeliveryWorker(context: Context, parameters: WorkerParameters) :
         val runtime = (applicationContext as FormaApp).cloudSync ?: return Result.success()
         return when (runtime.deliver()) {
             DeliveryBatchResult.COMPLETE -> Result.success()
+            DeliveryBatchResult.RECONCILE -> Result.success()
             DeliveryBatchResult.RETRY -> Result.retry()
             DeliveryBatchResult.BLOCKED -> Result.failure()
         }
@@ -159,6 +162,7 @@ class CloudReconcileWorker(context: Context, parameters: WorkerParameters) :
         val runtime = (applicationContext as FormaApp).cloudSync ?: return Result.success()
         return when (runtime.reconcile()) {
             DeliveryBatchResult.COMPLETE -> Result.success()
+            DeliveryBatchResult.RECONCILE -> Result.retry()
             DeliveryBatchResult.RETRY -> Result.retry()
             DeliveryBatchResult.BLOCKED -> Result.failure()
         }

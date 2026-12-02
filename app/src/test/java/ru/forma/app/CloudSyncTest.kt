@@ -222,6 +222,50 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun waitingParentIsPrioritizedAndMissingCloudParentBlocksWithoutLoop() = runBlocking {
+        withDatabase { db ->
+            val repo = ProfileRepository(db)
+            val ids = listOf("profile-a", "profile-b", "profile-c", "profile-d", "profile-e")
+            ids.forEach { id ->
+                repo.saveProfile(profile.copy(id = id, name = id))
+                repo.bindAndQueueInitialSnapshotForVerifiedConsent(id, fixed(first), 1)
+            }
+            val item = measurement.copy(id = "measure-e")
+            repo.mutate("profile-e") { it.copy(measurements = listOf(item)) }
+            val child = checkNotNull(db.sync().headForAccount(
+                first.uid, "profile-e", "measurement", item.id,
+            ))
+            assertEquals(1, db.sync().deferExactForParent(
+                first.uid, child.opId, child.profileId, child.kind, child.recordId,
+                child.revision, child.snapshot, child.tombstone,
+            ))
+
+            val visited = mutableListOf<String>()
+            val remote = object : AuthenticatedProfileRestore, AuthenticatedProfileChanges {
+                override suspend fun listProfiles(lease: VerifiedSyncLease) = emptyList<CloudProfileChoice>()
+                override suspend fun readProfile(lease: VerifiedSyncLease, id: String): RemoteProfileBundle? = null
+                override suspend fun readForReview(lease: VerifiedSyncLease, key: SyncReviewRow): SyncRemoteEcho? = null
+                override suspend fun readChanges(
+                    lease: VerifiedSyncLease, id: String, measurement: SyncPullRow?, workout: SyncPullRow?,
+                ): BoundCloudChanges? {
+                    visited += id
+                    return null
+                }
+            }
+            val identity = fixed(first)
+            val reconciler = CloudInboundReconciler(
+                db, identity, remote, CloudProfileRestorer(db, identity, remote),
+            )
+            assertEquals(DeliveryBatchResult.COMPLETE, reconciler.run())
+            assertEquals("profile-e", visited.first())
+            assertTrue(db.sync().waitingParentProfileIds(first.uid).isEmpty())
+            assertEquals("BLOCKED_PARENT", db.sync().headForAccount(
+                first.uid, "profile-e", "measurement", item.id,
+            )?.state)
+            assertTrue(db.syncReview().contains(first.uid, "profile-e", "profile", "profile-e"))
+        }
+    }
+
     private suspend fun withDatabase(block: suspend (FormaDatabase) -> Unit) {
         val database = Room.inMemoryDatabaseBuilder(
             RuntimeEnvironment.getApplication(), FormaDatabase::class.java,
