@@ -142,7 +142,7 @@ The GitHub token needs only read-only contents/checks permissions.
 cannot honestly label an uploaded signed APK "private". The workflow now
 publishes only public package/signature/hash metadata and deletes the signed APK
 on its ephemeral runner. This is SOURCE_ONLY readiness, not a deliverable
-release pipeline. Before any real signing run, PROJECTS and Owner must approve
+release pipeline. Before any real signing run, the Owner must approve
 an authenticated private delivery mechanism and monotonic production
 versionCode ledger, then extend and re-review the workflow. Provider-enforced
 reviewers/self-review/bypass restrictions and two E2EE recoveries remain
@@ -153,8 +153,9 @@ Backend CI source was normalized to one distinct `backend-security` check
 (instead of a second ambiguous `verify`) and now runs on every PR and main
 push, so a required backend check can be enforced even for Android-only edits.
 The existing protected-main provider configuration still requires the four
-Android contexts; PROJECTS must independently verify and add the fifth
-`backend-security` required context before release acceptance. Neither
+Android contexts; the responsible FORMA engineer must independently verify
+the fifth `backend-security` required context before release acceptance. Any
+change to branch protection requires the Owner's approval. Neither
 branch-protection settings nor environment settings were changed here.
 
 

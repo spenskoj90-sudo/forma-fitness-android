@@ -10,29 +10,7 @@ on:
       - 'scripts/test_pilot_task_state.py'
       - 'scripts/pilot_demo.py'
       - '.github/workflows/ai-work-queue.yml'
-  # Retired PILOT: retain PR checks and manual inspection, but no scheduled runs.
-  workflow_dispatch:
-    inputs:
-      package:
-        description: Reviewed work package
-        type: choice
-        options: [smoke, backup-replay, workout-date]
-        default: backup-replay
-        required: true
-      expected_sha:
-        description: Exact commit SHA of main
-        type: string
-        required: true
-      batch:
-        description: Run the whole package or save a checkpoint after one attempt
-        type: choice
-        options: [all, one-attempt]
-        default: all
-        required: true
-      resume_run:
-        description: Optional completed queue run ID on the same commit
-        type: string
-        required: false
+  # Retired PILOT: historical PR checks only; no scheduled or manual execution.
 
 permissions:
   contents: read

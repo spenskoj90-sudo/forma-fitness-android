@@ -11,6 +11,7 @@ class PRSnapshotSecurityTests(unittest.TestCase):
     def test_retired_pilot_has_no_automatic_schedule(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotRegex(source, r"(?m)^  schedule:\s*$")
+        self.assertNotRegex(source, r"(?m)^  workflow_dispatch:\s*$")
         self.assertIn("  pull_request:\n", source)
 
     def test_queue_has_read_only_pr_metadata_permission(self):
