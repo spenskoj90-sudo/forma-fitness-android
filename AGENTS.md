@@ -4,8 +4,7 @@ This file routes contributors to the current policy and real workflows. Before c
 
 ## Sources of truth
 - FORMA product/engineering specification: https://docs.google.com/document/d/1BaJlUKzFhbzCiUtYvxEJfLUpkd1y9nGCizaiYvnqGUg/edit
-- Shared SENTINEL/FORMA regulation: https://docs.google.com/document/d/1furikabuGC5DduHfELkyERXoWiTKbzvDEw5pSojlfvE/edit
-- PROJECTS infrastructure/governance: https://docs.google.com/document/d/1hlzUCjZ4LejSBW_x3uAA_Bq7dGZoMJQd_73NjJFdN8Q/edit
+- The owner's current general instructions apply; FORMA-specific work and infrastructure are coordinated inside the FORMA project.
 - Live source/status/evidence: the existing FORMA GitHub issues, linked PRs and project journal; use current task links rather than treating any fixed issue list as exhaustive. Avoid duplicate PRs, issues or shadow trackers.
 
 ## Repository and checks

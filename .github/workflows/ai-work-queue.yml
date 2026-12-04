@@ -10,8 +10,7 @@ on:
       - 'scripts/test_pilot_task_state.py'
       - 'scripts/pilot_demo.py'
       - '.github/workflows/ai-work-queue.yml'
-  schedule:
-    - cron: '23 * * * *'
+  # Retired PILOT: retain PR checks and manual inspection, but no scheduled runs.
   workflow_dispatch:
     inputs:
       package:
