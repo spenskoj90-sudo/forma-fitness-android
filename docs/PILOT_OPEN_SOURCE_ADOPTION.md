@@ -1,3 +1,5 @@
+> **Historical record:** PILOT and PROJECTS are retired. This document records past choices and 3D provenance only; its workflow, service and status claims are not current instructions. Use the current FORMA repository instructions and product evidence.
+
 # PILOT — выбор открытых инструментов и 3D-ветка FORMA (14.11.2026)
 
 Это документ выбора инструментов, а не подтверждение их развёртывания, техник упражнений, подписанного релиза или физической приёмки.
