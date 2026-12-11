@@ -14,6 +14,14 @@ on:
         description: "New versionName, e.g. 0.3.0"
         required: true
         type: string
+      ledger_parent_sha:
+        description: "Current release ledger commit, before reserving this run"
+        required: true
+        type: string
+      reservation_expires_at:
+        description: "Exact reservation deadline in UTC Unix seconds"
+        required: true
+        type: string
       first_release_approved:
         description: "Explicit first use only when protected ledger is zero"
         required: true
@@ -37,7 +45,8 @@ jobs:
     env:
       FORMA_EXPECTED_SIGNER_SHA256: ${{ vars.FORMA_EXPECTED_SIGNER_SHA256 }}
       FORMA_LAST_SIGNED_VERSION_CODE: ${{ vars.FORMA_LAST_SIGNED_VERSION_CODE }}
-      FORMA_RELEASE_LEDGER_COMMIT: ${{ vars.FORMA_RELEASE_LEDGER_COMMIT }}
+      FORMA_RELEASE_LEDGER_PARENT: ${{ inputs.ledger_parent_sha }}
+      FORMA_RELEASE_RESERVATION_EXPIRES_AT: ${{ inputs.reservation_expires_at }}
       FORMA_DELIVERY_RECIPIENT_PEM: ${{ vars.FORMA_DELIVERY_RECIPIENT_PEM }}
       VERSION_CODE: ${{ inputs.version_code }}
       VERSION_NAME: ${{ inputs.version_name }}
@@ -180,7 +189,7 @@ jobs:
           set -euo pipefail
           install -d -m 700 private-delivery
           export FORMA_DELIVERY_RECIPIENT_SHA256="$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/forma-recipient.json"))["recipientSha256"])')"
-          python3 scripts/release_ledger.py authorize --output "$RUNNER_TEMP/forma-binding.json"
+          python3 scripts/release_ledger.py authorize --previous-binding "$RUNNER_TEMP/forma-binding.json" --output "$RUNNER_TEMP/forma-binding.json"
           cp app/build/outputs/apk/release/APK_IDENTITY.json private-delivery/APK_IDENTITY.json
           node scripts/release_delivery.mjs seal \
             --apk app/build/outputs/apk/release/app-release.apk \
