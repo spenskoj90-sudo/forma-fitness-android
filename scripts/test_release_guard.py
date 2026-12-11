@@ -49,6 +49,20 @@ class ReleaseGuardTests(unittest.TestCase):
     def test_valid_report_returns_only_matching_signer(self):
         self.assertEqual(guard.verify_report(REPORT,PIN),PIN)
 
+    def test_build_tools_37_scheme_specific_signer_labels(self):
+        for label in ('V2 Signer:', 'V3.0 Signer:'):
+            with self.subTest(label=label):
+                report = REPORT.replace('Signer #1', label)
+                self.assertEqual(guard.verify_report(report, PIN), PIN)
+                for invalid in (
+                    report.replace(PIN, 'b' * 64),
+                    report + f'Signer #1 certificate SHA-256 digest: {PIN}\n',
+                    report.replace('Number of signers: 1', 'Number of signers: 2'),
+                    report.replace(': true', ': false'),
+                ):
+                    with self.assertRaises(ValueError):
+                        guard.verify_report(invalid, PIN)
+
     def test_false_missing_duplicate_v2_or_multiple_signers_rejected(self):
         for report in [REPORT.replace(': true',': false'), REPORT.replace('Verified using v2 scheme (APK Signature Scheme v2): true\n',''), REPORT+'Verified using v2 scheme (APK Signature Scheme v2): false\n', REPORT.replace('Number of signers: 1','Number of signers: 2'), REPORT+('Signer #2 certificate SHA-256 digest: '+PIN+'\n'), REPORT.replace(PIN,'b'*64)]:
             with self.subTest(report=report[:100]), self.assertRaises(ValueError):
