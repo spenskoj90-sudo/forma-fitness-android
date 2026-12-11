@@ -75,7 +75,7 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
         self.assertLess(names.index(stop),names.index('Restore only the private FORMA signing key'))
         env=os.environ.copy()
         env.pop('FORMA_DELIVERY_RECIPIENT_PEM',None)
-        env.pop('FORMA_RELEASE_LEDGER_COMMIT',None)
+        env.pop('FORMA_RELEASE_LEDGER_PARENT',None)
         with tempfile.TemporaryDirectory() as tmp:
             env['RUNNER_TEMP']=tmp
             self.assertNotEqual(subprocess.run(['bash','-euo','pipefail','-c',commands[stop]],cwd=ROOT,env=env,capture_output=True).returncode,0)
@@ -90,7 +90,11 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
         initial=release_ledger.new_ledger();state=release_ledger.reserve(initial,intent,release_ledger.digest(initial),now)
         commit,genesis,_,provider=provider_fixture(state)
         env=os.environ.copy()
-        env.update(FORMA_RELEASE_LEDGER_COMMIT=commit,FORMA_DELIVERY_RECIPIENT_PEM=recipient['pem'],FORMA_DELIVERY_RECIPIENT_SHA256=recipient['sha'],FORMA_EXPECTED_SIGNER_SHA256=PIN,FORMA_LAST_SIGNED_VERSION_CODE='0',FIRST_RELEASE_APPROVED='true',VERSION_CODE='3',VERSION_NAME='0.3.0',GITHUB_SHA='b'*40,GITHUB_RUN_ID=intent['runId'],GITHUB_RUN_ATTEMPT='1')
+        env.update(FORMA_RELEASE_LEDGER_COMMIT='e'*40,FORMA_RELEASE_LEDGER_PARENT=genesis,
+                   FORMA_RELEASE_RESERVATION_EXPIRES_AT=str(intent['expiresAt']),
+                   FORMA_DELIVERY_RECIPIENT_PEM=recipient['pem'],FORMA_DELIVERY_RECIPIENT_SHA256=recipient['sha'],
+                   FORMA_EXPECTED_SIGNER_SHA256=PIN,FORMA_LAST_SIGNED_VERSION_CODE='0',FIRST_RELEASE_APPROVED='true',
+                   VERSION_CODE='3',VERSION_NAME='0.3.0',GITHUB_SHA='b'*40,GITHUB_RUN_ID=intent['runId'],GITHUB_RUN_ATTEMPT='1')
         with tempfile.TemporaryDirectory() as tmp:
             env['RUNNER_TEMP']=tmp
             args=['release_ledger.py','authorize','--output',str(Path(tmp)/'forma-binding.json')]
@@ -100,9 +104,28 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             self.assertEqual(binding['recipientSha256'],recipient['sha'])
             self.assertEqual(binding['signerSha256'],PIN)
             self.assertEqual(binding['ledgerCommit'],commit)
-            env['GITHUB_RUN_ATTEMPT']='2'
-            with patch.dict(os.environ,env,clear=True),patch('sys.argv',args),patch('release_ledger.fetch_json',side_effect=provider),self.assertRaises(SystemExit):
-                release_ledger.main()
+            for overrides in ({'GITHUB_RUN_ATTEMPT':'2'}, {'FORMA_RELEASE_LEDGER_PARENT':'f'*40},
+                              {'FORMA_RELEASE_RESERVATION_EXPIRES_AT':str(intent['expiresAt']+1)}):
+                with self.subTest(overrides=overrides),patch.dict(os.environ,env|overrides,clear=True),patch('sys.argv',args),patch('release_ledger.fetch_json',side_effect=provider),self.assertRaises(SystemExit):
+                    release_ledger.main()
+            previous=Path(tmp)/'previous.json'
+            recheck=args+['--previous-binding',str(previous)]
+            for value,valid in ((binding,True),(binding|{'ledgerCommit':'f'*40},False),(None,False)):
+                previous.write_text(json.dumps(value))
+                with self.subTest(valid=valid,value=value),patch.dict(os.environ,env,clear=True),patch('sys.argv',recheck),patch('release_ledger.fetch_json',side_effect=provider):
+                    if valid:
+                        release_ledger.main()
+                    else:
+                        with self.assertRaises(SystemExit):
+                            release_ledger.main()
+
+    def test_workflow_binds_reservation_to_immutable_inputs_and_rechecks_it(self):
+        source=(ROOT/'.github/workflows/signed-release.yml').read_text()
+        self.assertIn('FORMA_RELEASE_LEDGER_PARENT: ${{ inputs.ledger_parent_sha }}',source)
+        self.assertIn('FORMA_RELEASE_RESERVATION_EXPIRES_AT: ${{ inputs.reservation_expires_at }}',source)
+        self.assertNotIn('vars.FORMA_RELEASE_LEDGER_COMMIT',source)
+        self.assertIn('authorize --previous-binding "$RUNNER_TEMP/forma-binding.json"',
+                      step_commands()['Encrypt verified APK for the reserved owner recipient'])
 
     def test_cli_verification_emits_only_metadata_and_rejects_v2_false(self):
         with tempfile.TemporaryDirectory() as tmp:

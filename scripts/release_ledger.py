@@ -2,7 +2,7 @@
 """Owner-controlled durable release reservations; no provider write credential in CI.
 
 The owner commits each transition with an expected-head atomic ref update.
-A protected variable pins the approved commit. CI cannot write or reset the ledger.
+The dispatch pins the reservation's parent and deadline. CI cannot write or reset the ledger.
 """
 import argparse
 import base64
@@ -163,19 +163,30 @@ def read_state_file(commit,get):
     state=load_json(raw.decode());validate(state);return state
 
 
-def read_reserved_state(expected_commit,genesis_commit,get=fetch_json,now=None):
-    if any(not isinstance(c,str) or not SOURCE.fullmatch(c) for c in (expected_commit,genesis_commit)):raise ValueError('Missing protected ledger pins')
+def ledger_head(get):
     ref=get(REF_URL)
-    if ref.get('ref')!='refs/heads/ops/forma-release-ledger' or ref.get('object',{}).get('type')!='commit' or ref['object'].get('sha')!=expected_commit:raise ValueError('Ledger branch changed')
+    obj=ref.get('object',{})
+    sha=obj.get('sha')
+    if ref.get('ref')!='refs/heads/ops/forma-release-ledger' or obj.get('type')!='commit' or not isinstance(sha,str) or not SOURCE.fullmatch(sha):
+        raise ValueError('Invalid ledger branch')
+    return sha
+
+
+def read_reserved_state(expected_commit,genesis_commit,get=fetch_json,now=None,*,expected_parent=None):
+    if any(not isinstance(c,str) or not SOURCE.fullmatch(c) for c in (expected_commit,genesis_commit)):raise ValueError('Missing protected ledger pins')
+    if ledger_head(get)!=expected_commit:raise ValueError('Ledger branch changed')
     state=read_state_file(expected_commit,get)
     if expected_commit==genesis_commit:
+        if expected_parent is not None:raise ValueError('A reservation must be a child of the dispatch parent')
         if state!=new_ledger():raise ValueError('Genesis must be the empty original ledger')
     else:
         ancestry=get(API+'/compare/'+genesis_commit+'...'+expected_commit+'?per_page=1')
         if ancestry.get('status')!='ahead' or ancestry.get('behind_by')!=0 or ancestry.get('ahead_by')!=state['generation']:raise ValueError('Ledger history reset or fork')
         commit=get(API+'/git/commits/'+expected_commit)
         if len(commit.get('parents',[]))!=1:raise ValueError('Ledger history must be linear')
-        parent=read_state_file(commit['parents'][0]['sha'],get)
+        parent_sha=commit['parents'][0]['sha']
+        if expected_parent is not None and parent_sha!=expected_parent:raise ValueError('Ledger parent differs from dispatch')
+        parent=read_state_file(parent_sha,get)
         r=state['reservation']
         if not r:raise ValueError('A ledger reset is forbidden')
         if r['state']=='reserved':replayed=reserve(parent,{k:r[k] for k in FIELDS},digest(parent),now)
@@ -184,8 +195,31 @@ def read_reserved_state(expected_commit,genesis_commit,get=fetch_json,now=None):
             receipt.update(r.get('receipt',{}));receipt['stage']=r.get('failureStage');receipt['deliveryEvidenceSha256']=r.get('deliveryEvidenceSha256')
             replayed=finish(parent,r['state'],receipt,digest(parent))
         if state!=replayed:raise ValueError('Ledger transition does not match its committed parent')
-    if get(REF_URL).get('object',{}).get('sha')!=expected_commit:raise ValueError('Ledger branch advanced during read')
+    if ledger_head(get)!=expected_commit:raise ValueError('Ledger branch advanced during read')
     return state
+
+
+def authorize_dispatch(env,get,previous_binding=None,now=None):
+    parent=env.get('FORMA_RELEASE_LEDGER_PARENT','')
+    deadline=env.get('FORMA_RELEASE_RESERVATION_EXPIRES_AT','')
+    if not SOURCE.fullmatch(parent) or not re.fullmatch(r'[1-9][0-9]{0,9}',deadline):
+        raise ValueError('Missing immutable dispatch reservation parameters')
+    if env.get('GITHUB_RUN_ATTEMPT')!='1':raise ValueError('Retry requires a new allocated version')
+    version=validate_release(env.get('VERSION_CODE',''),env.get('FORMA_LAST_SIGNED_VERSION_CODE',''),
+                             env.get('FIRST_RELEASE_APPROVED',''),env.get('FORMA_EXPECTED_SIGNER_SHA256',''))
+    now=int(time.time()) if now is None else now
+    expected_commit=ledger_head(get)
+    state=read_reserved_state(expected_commit,LEDGER_GENESIS,get,now,expected_parent=parent)
+    context={'sourceSha':env.get('GITHUB_SHA'),'runId':env.get('GITHUB_RUN_ID'),'runAttempt':1,
+             'versionCode':version,'versionName':env.get('VERSION_NAME'),
+             'recipientSha256':env.get('FORMA_DELIVERY_RECIPIENT_SHA256')}
+    binding=authorize(state,context,env['FORMA_LAST_SIGNED_VERSION_CODE'],env['FIRST_RELEASE_APPROVED'],
+                      env['FORMA_EXPECTED_SIGNER_SHA256'],now)
+    if binding['expiresAt']!=int(deadline):raise ValueError('Ledger expiry differs from dispatch')
+    binding['ledgerCommit']=expected_commit
+    if previous_binding is not None and canonical(binding)!=canonical(previous_binding):
+        raise ValueError('Reservation binding changed after preflight')
+    return binding
 
 
 def require_terminal_run(state,outcome,get=fetch_json):
@@ -209,25 +243,21 @@ def main():
     parser.add_argument('mode',choices=['hash','reserve','authorize','signed','delivered','failed'])
     parser.add_argument('--ledger',type=Path);parser.add_argument('--intent',type=Path)
     parser.add_argument('--receipt',type=Path);parser.add_argument('--expected-digest');parser.add_argument('--output',type=Path)
+    parser.add_argument('--previous-binding',type=Path)
     args=parser.parse_args()
     try:
-        if args.mode=='authorize':state=read_reserved_state(os.environ.get('FORMA_RELEASE_LEDGER_COMMIT',''),LEDGER_GENESIS,get=fetch_json)
+        if args.mode=='authorize':
+            previous=load_json(args.previous_binding.read_text()) if args.previous_binding else None
+            if args.previous_binding and not isinstance(previous,dict):raise ValueError('Missing preflight binding')
+            result=authorize_dispatch(os.environ,fetch_json,previous)
         else:
             if args.ledger is None:raise ValueError('An explicit current journal snapshot is required')
             state=load_json(args.ledger.read_text())
-        if args.mode=='hash':validate(state);print(digest(state));return
-        if args.mode=='reserve':result=reserve(state,load_json(args.intent.read_text()),args.expected_digest)
-        elif args.mode in {'signed','delivered','failed'}:
-            require_terminal_run(state,args.mode,get=fetch_json)
-            result=finish(state,args.mode,load_json(args.receipt.read_text()),args.expected_digest)
-        elif args.mode=='authorize':
-            e=os.environ
-            validate_release(e.get('VERSION_CODE',''),e.get('FORMA_LAST_SIGNED_VERSION_CODE',''),e.get('FIRST_RELEASE_APPROVED',''),e.get('FORMA_EXPECTED_SIGNER_SHA256',''))
-            if e.get('GITHUB_RUN_ATTEMPT')!='1':raise ValueError('Retry requires a new allocated version')
-            context={'sourceSha':e.get('GITHUB_SHA'),'runId':e.get('GITHUB_RUN_ID'),'runAttempt':1,'versionCode':int(e['VERSION_CODE']),'versionName':e.get('VERSION_NAME'),'recipientSha256':e.get('FORMA_DELIVERY_RECIPIENT_SHA256')}
-            result=authorize(state,context,e['FORMA_LAST_SIGNED_VERSION_CODE'],e['FIRST_RELEASE_APPROVED'],e['FORMA_EXPECTED_SIGNER_SHA256'])
-            result['ledgerCommit']=e['FORMA_RELEASE_LEDGER_COMMIT']
-        else:result=state
+            if args.mode=='hash':validate(state);print(digest(state));return
+            if args.mode=='reserve':result=reserve(state,load_json(args.intent.read_text()),args.expected_digest)
+            else:
+                require_terminal_run(state,args.mode,get=fetch_json)
+                result=finish(state,args.mode,load_json(args.receipt.read_text()),args.expected_digest)
         encoded=canonical(result)+b'\n'
         if args.output:
             tmp=None

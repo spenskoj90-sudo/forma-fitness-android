@@ -12,7 +12,7 @@ The controller reads the current branch and validated journal, prepares an expli
 
 A reservation binds source SHA, original run ID and attempt 1, version code and name, recipient public-key fingerprint, and an expiry no more than six hours away. Every reservation consumes its number, including failures. An active reserved or signed entry prevents replacement. A failed/expired run must reach a terminal state and be finalized explicitly before a new reservation. The journal retains every transition through Git history.
 
-The protected `forma-release` environment pins `FORMA_RELEASE_LEDGER_COMMIT` to the approved reservation commit. Authorization checks that the live branch matches this pin, its ancestry and transition match the source-pinned genesis, and the exact run, source, version, signer, recipient and expiry match. It rereads the branch before proceeding. `FORMA_LAST_SIGNED_VERSION_CODE` remains a checked mirror; the durable journal is authoritative. Workflow retries cannot sign again.
+The manual dispatch pins the current journal commit as `ledger_parent_sha` and an exact Unix deadline as `reservation_expires_at` before the run ID is allocated. The controller reads the new run ID and commits its reservation as the sole direct child of that pinned parent, using the same deadline. The owner approves the protected `forma-release` job after that commit is verified. Authorization checks the live reservation, its ancestry from the source-pinned genesis, the replayed transition, and its exact run, source, version, signer, recipient and deadline. It rereads the branch and then compares the same complete binding again before encryption. `FORMA_LAST_SIGNED_VERSION_CODE` remains a checked mirror. Workflow retries cannot sign again.
 
 ### Encrypted delivery
 
@@ -28,7 +28,7 @@ Before receiver decryption, obtain expected capsule/identity/receipt hashes from
 
 1. Review and merge the source through the existing PR and protected main process; freeze the exact main SHA and require its ordinary CI.
 2. Approve the real recipient public key and configure public environment pins. Preserve environment protection and the adopted signer identity.
-3. Only with FORMA-specific signing authorization provision its four signing secrets, use a fresh manual run and atomically reserve its exact run/source/version/recipient in the journal. Update the protected reservation commit pin before the signing authorization step can pass.
+3. Only with FORMA-specific signing authorization provision its four signing secrets. Read the current journal head and choose a deadline at most six hours out. Dispatch with both immutable inputs and atomically reserve the new run ID using the same parent and deadline. Verify the reservation readback before the owner approves the protected job.
 4. Verify the original signing job, completed delivery-attestation run, downloaded ciphertext and receipts. Finalize signed/delivered journal transitions only from verified evidence. The helper checks run origin/status; the controller verifies artifact authenticity, receipt content and private delivery evidence.
 5. Complete owner decryption/private handoff, phone update smoke test and secret cleanup under their respective gates. Keep counter mirrors consistent after finalization.
 
