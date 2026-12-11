@@ -39,7 +39,12 @@ def verify_report(report, pin):
     expected = pin_value(pin)
     v2 = re.findall(r'^Verified using v2 scheme \(APK Signature Scheme v2\): (true|false)$', report, re.M)
     count = re.findall(r'^Number of signers: ([0-9]+)$', report, re.M)
-    signers = re.findall(r'^Signer #[0-9]+ certificate SHA-256 digest: (\S+)$', report, re.M)
+    # Build Tools 37 labels signer details by scheme instead of by signer number.
+    signers = re.findall(
+        r'^(?:Signer #[0-9]+|V2 Signer:|V3\.0 Signer:) certificate SHA-256 digest: (\S+)$',
+        report,
+        re.M,
+    )
     if v2 != ['true'] or count != ['1'] or len(signers) != 1:
         raise ValueError('Exactly one signer and verified v2=true are required')
     if pin_value(signers[0]) != expected:
