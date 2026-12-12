@@ -35,11 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
@@ -178,34 +174,6 @@ fun number(value:String)=value.replace(',','.').toDoubleOrNull()?.takeIf{it.isFi
    keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal))
 }
 
-/** Decorative brand artwork: not a depiction of correct exercise technique. */
-@Composable fun FormaAthleteArtwork(modifier:Modifier=Modifier){
- val green=Color(0xFF37F375)
- Canvas(modifier){
-  val w=size.width;val h=size.height
-  drawCircle(brush=Brush.radialGradient(listOf(green.copy(alpha=0.24f),Color.Transparent),center=Offset(w*0.66f,h*0.47f),radius=w*0.49f),radius=w*0.49f,center=Offset(w*0.66f,h*0.47f))
-  drawArc(color=green.copy(alpha=0.82f),startAngle=145f,sweepAngle=260f,useCenter=false,topLeft=Offset(w*0.23f,h*0.14f),size=Size(w*0.70f,h*0.67f),style=Stroke(width=6.dp.toPx(),cap=StrokeCap.Round))
-  val upper=Path().apply{
-   moveTo(w*0.64f,h*0.18f)
-   cubicTo(w*0.75f,h*0.10f,w*0.85f,h*0.18f,w*0.82f,h*0.35f)
-   cubicTo(w*0.80f,h*0.39f,w*0.74f,h*0.41f,w*0.73f,h*0.45f)
-   cubicTo(w*0.93f,h*0.47f,w*1.04f,h*0.65f,w*0.97f,h*0.95f)
-   lineTo(w*0.27f,h*0.95f)
-   cubicTo(w*0.20f,h*0.70f,w*0.35f,h*0.49f,w*0.59f,h*0.45f)
-   cubicTo(w*0.54f,h*0.36f,w*0.55f,h*0.25f,w*0.64f,h*0.18f)
-   close()
-  }
-  drawPath(upper,brush=Brush.linearGradient(listOf(Color(0xFF61767A),Color(0xFF23383F),Color(0xFF091318)),start=Offset(w*0.53f,0f),end=Offset(w*0.96f,h)))
-  val back=Path().apply{
-   moveTo(w*0.59f,h*0.46f);cubicTo(w*0.66f,h*0.5f,w*0.73f,h*0.5f,w*0.79f,h*0.46f)
-   moveTo(w*0.67f,h*0.48f);cubicTo(w*0.69f,h*0.65f,w*0.67f,h*0.78f,w*0.66f,h*0.9f)
-   moveTo(w*0.58f,h*0.52f);cubicTo(w*0.47f,h*0.59f,w*0.44f,h*0.71f,w*0.48f,h*0.84f)
-   moveTo(w*0.76f,h*0.52f);cubicTo(w*0.84f,h*0.59f,w*0.82f,h*0.71f,w*0.76f,h*0.84f)
-  }
-  drawPath(back,color=Color(0xFFA9BCB9).copy(alpha=0.36f),style=Stroke(width=2.dp.toPx(),cap=StrokeCap.Round))
- }
-}
-
 /** Schematic zone highlight only; not an animation of safe exercise technique. */
 @Composable fun MuscleFocusMap(
  muscle:Muscle,modifier:Modifier=Modifier,secondary:Set<Muscle> = emptySet(),
@@ -251,13 +219,13 @@ fun number(value:String)=value.replace(',','.').toDoubleOrNull()?.takeIf{it.isFi
  modifier:Modifier=Modifier,
  onLabelLayout:(TextLayoutResult)->Unit={}
 ){
- Card(modifier.heightIn(min=112.dp).clickable(onClick=onClick),
+ Card(modifier.heightIn(min=92.dp).clickable(onClick=onClick),
   shape=RoundedCornerShape(19.dp),
   colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
-  Column(Modifier.fillMaxWidth().heightIn(min=112.dp).padding(horizontal=8.dp,vertical=13.dp),
+  Column(Modifier.fillMaxWidth().heightIn(min=92.dp).padding(horizontal=8.dp,vertical=12.dp),
    horizontalAlignment=Alignment.CenterHorizontally,
    verticalArrangement=Arrangement.SpaceBetween){
-   Icon(icon,contentDescription=null,tint=tint,modifier=Modifier.size(28.dp))
+   Icon(icon,contentDescription=null,tint=tint,modifier=Modifier.size(24.dp))
    Text(label,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Medium,
     color=MaterialTheme.colorScheme.onSurface,maxLines=3,lineHeight=16.sp,
     textAlign=TextAlign.Center,onTextLayout=onLabelLayout)
@@ -318,7 +286,7 @@ private data class HomeShortcutItem(
   Column(Modifier.fillMaxWidth().heightIn(min=316.dp).padding(20.dp),
    verticalArrangement=Arrangement.SpaceBetween){
    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-    Text(if(next==null)"День восстановления"else if(next.day==today)"Сегодня\nтренировка"else"Следующая\nтренировка",
+    Text(if(next==null)"День восстановления"else if(next.day==today)"Сегодня тренировка"else"Следующая тренировка",
      style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Black,
      lineHeight=32.sp,color=Color.White)
     Text(next?.name?:"Забота о себе",style=MaterialTheme.typography.titleMedium,
@@ -328,10 +296,10 @@ private data class HomeShortcutItem(
    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
     if(next!=null){
      Text(if(next.cardio!=null)"Ходьба · "+(next.durationSec/60)+" минут"
-      else next.exercises.size.toString()+" упражнения · "+next.exercises.sumOf{it.sets}+" подходов",
+      else "Упражнения: ${next.exercises.size} · подходы: ${next.exercises.sumOf{it.sets}}",
       color=Color(0xFFD0D9DA),style=MaterialTheme.typography.bodyMedium)
      Text("Место: "+place.label,color=Color(0xFFC8D6D8),style=MaterialTheme.typography.labelSmall)
-     Action("▶  Начать тренировку",{onStart(next)})
+     Action("Начать тренировку",{onStart(next)})
     }else Action("Открыть профиль",onProfile)
    }
   }
@@ -345,8 +313,18 @@ private data class HomeShortcutItem(
  val plannedCompleted=countCompletedPlannedDays(p.history,plan,weekStartMs,now)
  val today=java.time.LocalDate.now().dayOfWeek.value;val next=plan.minByOrNull{(it.day-today+7)%7}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
-  Text("Твой путь к сильной и здоровой версии себя",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
   HomeHero(next,place,{vm.start(it)},onProfile)
+  if(next!=null && next.exercises.isNotEmpty()){
+   Panel("Что в тренировке"){
+    next.exercises.forEach { item ->
+     Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+      Text(item.exercise.name,style=MaterialTheme.typography.titleSmall)
+      Text("${item.sets} × ${item.reps} · ${workoutLoadSummary(item)}",
+       style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+     }
+    }
+   }
+  }
   HomeShortcutGrid(onTrain,onProgress,onBody,onProfile)
   Panel("На этой неделе"){
    Text(weekly.toString()+" завершённых занятий",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
@@ -484,11 +462,14 @@ private val editableProfileSaver=Saver<Profile,String>(
 @Composable fun TrainingDayCard(day:TrainingDay,p:Profile,vm:FormaViewModel,place:TrainingPlace){
  val available=availableEquipment(p,place)
  var replacements by remember(day,p.equipment,place){mutableStateOf<Map<Int,Exercise>>(emptyMap())}
- val chosen=day.copy(exercises=day.exercises.mapIndexed{i,item->replacements[i]?.takeIf{it.equipment in available}?.let{item.copy(exercise=it,weight=0.0,reason="Замена выбрана вручную. Начните с лёгкого веса.")}?:item})
+ val chosen=day.copy(exercises=day.exercises.mapIndexed{i,item->replacements[i]?.takeIf{it.equipment in available}?.let{item.copy(exercise=it,weight=firstExerciseLoad(it),reason="Упражнение заменено. Начните с лёгкого веса.")}?:item})
  Panel("${dayNames[day.day-1]} · ${day.name}"){
   Text(day.explanation)
   chosen.exercises.forEachIndexed{i,item->
-   Text("${item.exercise.name} · ${item.sets} × ${item.reps}");Text(item.reason,style=MaterialTheme.typography.bodySmall)
+   Text(item.exercise.name,style=MaterialTheme.typography.titleMedium)
+   Text("${item.sets} × ${item.reps} · ${workoutLoadSummary(item)}",
+    style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
+   Text(item.reason,style=MaterialTheme.typography.bodySmall)
    key(item.exercise.id,item.exercise.equipment){
     var techniqueOpen by remember{mutableStateOf(false)}
     TextButton({techniqueOpen=!techniqueOpen},Modifier.fillMaxWidth().heightIn(min=48.dp)){
@@ -496,9 +477,7 @@ private val editableProfileSaver=Saver<Profile,String>(
     }
     if(techniqueOpen)ExerciseTechnique(item.exercise)
    }
-   if(recordsExternalKilograms(item.exercise.equipment))Text("Плановый вес: ${item.weight} ${recordedExerciseLoadUnit(item.exercise)}",style=MaterialTheme.typography.bodySmall)
-   else Text(unmeasuredLoadExplanation(item.exercise.equipment),style=MaterialTheme.typography.bodySmall)
-   val alternatives=exerciseCatalog.filter{it.id!=item.exercise.id && it.muscle==item.exercise.muscle && it.equipment in availableEquipment(p,place)}
+   val alternatives=exerciseCatalog.filter{it.id!=item.exercise.id && it.muscle==item.exercise.muscle && it.equipment in available}
    if(alternatives.isNotEmpty()){var expanded by remember{mutableStateOf(false)};TextButton({expanded=!expanded}){Text("Заменить упражнение")};if(expanded)alternatives.forEach{e->TextButton({replacements=replacements+(i to e);expanded=false}){Text(e.name)}}}
   }
   if(day.cardio!=null)CardioControls(chosen){vm.start(it)}else Action("Начать тренировку",{vm.start(chosen)})
@@ -555,10 +534,15 @@ private val editableProfileSaver=Saver<Profile,String>(
     val current=s.current
     if(current!=null){
      Text(current.exercise.muscle.label+" · "+current.exercise.equipment.label,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-     Panel("Как выполнять"){Text(current.exercise.cue)}
       Panel("Текущий подход"){
-       Text("Текущий",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
-       Text("Подход "+s.setNumber+" из "+current.sets,style=MaterialTheme.typography.bodySmall)
+       Text("Подход ${s.setNumber} из ${current.sets} · ${current.reps} повторений",
+        style=MaterialTheme.typography.titleSmall)
+       Text(if(current.weight>0.0)"Ориентир: ${workoutLoadSummary(current)}" else workoutLoadSummary(current),
+        style=MaterialTheme.typography.bodyMedium,
+        color=MaterialTheme.colorScheme.primary)
+       if(s.setNumber==1 && current.exercise.equipment==Equipment.DUMBBELL && current.reason.isNotBlank())
+        Text(current.reason,style=MaterialTheme.typography.bodySmall,
+         color=MaterialTheme.colorScheme.onSurfaceVariant)
       if(recordsExternalKilograms(current.exercise.equipment))NumericField(recordedLoadInputLabel(current.exercise),weight){weight=it}
       else Text(unmeasuredLoadExplanation(current.exercise.equipment),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
       NumericField("Повторения",reps){reps=it}
@@ -574,16 +558,6 @@ private val editableProfileSaver=Saver<Profile,String>(
       Text(if(setPlanExpanded)"Скрыть план подходов"else"Показать план подходов")
      }
      if(setPlanExpanded)Panel("План и записи подходов"){WorkoutSetCards(s,current)}
-     Box(Modifier.fillMaxWidth().height(205.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF0B1B20))){
-      FormaAthleteArtwork(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(210.dp))
-      Column(Modifier.align(Alignment.CenterEnd).width(108.dp).padding(end=10.dp),horizontalAlignment=Alignment.CenterHorizontally){
-       MuscleFocusMap(current.exercise.muscle,Modifier.fillMaxWidth().height(145.dp),secondaryMuscles(current.exercise))
-       Text("Схема мышц",style=MaterialTheme.typography.labelSmall,color=Color(0xFFBBD5C5))
-      }
-      Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xFF091217)))).padding(14.dp)){
-       Text("Основная группа: "+current.exercise.muscle.label,style=MaterialTheme.typography.bodyMedium,color=Color.White)
-      }
-     }
      var techniqueTab by rememberSaveable(s.id,s.exerciseIndex){mutableIntStateOf(1)}
      // Set completion stays above nonessential media; video never autoplays.
      // Until a reviewed exact-ID/equipment media entry is admitted, do not
@@ -604,11 +578,8 @@ private val editableProfileSaver=Saver<Profile,String>(
       }
       2->Panel("Работа мышц"){
        val secondary=secondaryMuscles(current.exercise)
-       WorkoutMuscleViews(current.exercise.muscle,secondary)
        Text("Основная группа: "+current.exercise.muscle.label)
        if(secondary.isNotEmpty())Text("Дополнительно: "+secondary.joinToString{it.label})
-       Text("Схематичные зоны нагрузки спереди и сзади. Это не инструкция по движению и не медицинская анатомия.",
-        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
       }
      }
     }

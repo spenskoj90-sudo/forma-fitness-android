@@ -41,11 +41,7 @@ class ExerciseTechniqueCatalogTest {
     androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"Инструкция раскрыта"))
   rule.onNodeWithText("Текстовая техника · видео пока нет").assertExists()
   rule.onNodeWithText("Ненадёжная точка крепления",substring=true).assertExists()
-  rule.onNodeWithTag("volume-preview-toggle").performScrollTo().performClick()
-  rule.onNodeWithTag("volume-preview-surface").performScrollTo().assertIsDisplayed()
-  rule.onNodeWithTag("volume-preview-scrub").assertExists()
-  rule.onNodeWithTag("volume-preview-toggle").performScrollTo().performClick()
-  rule.onNodeWithTag("volume-preview-surface").assertDoesNotExist()
+  rule.onNodeWithTag("volume-preview-toggle").assertDoesNotExist()
   rule.onNodeWithTag("authored-technique-card").assertExists()
   rule.onNodeWithTag("authored-technique-frame").assert(
    SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion,

@@ -13,6 +13,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.forma.domain.*
 
+internal fun workoutLoadSummary(prescription:Prescription):String {
+ val exercise=prescription.exercise
+ if(!recordsExternalKilograms(exercise.equipment))
+  return when(exercise.equipment){
+   Equipment.RESISTANCE_BAND -> "Сопротивление резинки"
+   else -> "Без веса в кг"
+  }
+ if(!prescription.weight.isFinite() || prescription.weight<=0.0) return "Укажите вес снаряда"
+ val value=prescription.weight.toString().removeSuffix(".0").replace('.',',')
+ return "$value ${recordedExerciseLoadUnit(exercise)}"
+}
+
 /** A read-only view of the Room-backed session: no separate stage or timer state. */
 @Composable fun WorkoutJourneyProgress(session: Session) {
  val state = workoutJourneyOverview(session)
@@ -41,7 +53,8 @@ import ru.forma.domain.*
    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
     Text("Подход $index из ${current.sets}",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
     Text(status,style=MaterialTheme.typography.labelLarge,color=if(slot==WorkoutSetSlotStatus.CURRENT)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-    if(slot==WorkoutSetSlotStatus.CURRENT) Text("План: ${current.reps} повторений",style=MaterialTheme.typography.bodyMedium)
+    if(slot!=WorkoutSetSlotStatus.PASSED)
+     Text("План: ${current.reps} повторений · ${workoutLoadSummary(current)}",style=MaterialTheme.typography.bodyMedium)
    }
   }
  }

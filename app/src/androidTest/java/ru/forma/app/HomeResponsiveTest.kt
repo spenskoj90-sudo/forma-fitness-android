@@ -70,14 +70,14 @@ class HomeResponsiveTest {
     }
    }
   }
-  rule.onNodeWithText("Сегодня\nтренировка").assertExists()
-  rule.onNodeWithText("▶  Начать тренировку").performScrollTo().assertIsDisplayed()
+  rule.onNodeWithText("Сегодня тренировка").assertExists()
+  rule.onNodeWithText("Начать тренировку").performScrollTo().assertIsDisplayed()
   val card=rule.onNodeWithTag("home-hero",useUnmergedTree=true)
    .fetchSemanticsNode().boundsInRoot
-  val button=rule.onNodeWithText("▶  Начать тренировку",useUnmergedTree=true)
+  val button=rule.onNodeWithText("Начать тренировку",useUnmergedTree=true)
    .fetchSemanticsNode().boundsInRoot
   assertTrue("Workout action is clipped below the hero",button.bottom<=card.bottom)
-  rule.onNodeWithText("▶  Начать тренировку").performClick()
+  rule.onNodeWithText("Начать тренировку").performClick()
   assertTrue(started)
  }
 }

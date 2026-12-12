@@ -7,6 +7,13 @@ import kotlinx.serialization.json.Json
 class DomainTest {
  private val p=Profile(id="a",name="A")
  @Test fun equipmentFilter() { assertTrue(generateProgram(p.copy(equipment=setOf(Equipment.BODYWEIGHT))).flatMap{it.exercises}.all{it.exercise.equipment==Equipment.BODYWEIGHT}) }
+ @Test fun dumbbellsOnlyIncludesNoBarbellAndStartsWithExplicitLoad() {
+  val exercises=generateProgram(p.copy(equipment=setOf(Equipment.DUMBBELL))).flatMap{it.exercises}
+  val dumbbells=exercises.filter{it.exercise.equipment==Equipment.DUMBBELL}
+  assertTrue(dumbbells.isNotEmpty())
+  assertTrue(dumbbells.all{it.weight==1.0})
+  assertTrue(exercises.all{it.exercise.equipment in setOf(Equipment.DUMBBELL,Equipment.BODYWEIGHT)})
+ }
  @Test fun noDaysNoPlan() { assertTrue(generateProgram(p.copy(days=emptySet())).isEmpty()) }
  @Test fun restrictionsBlockPlan() { assertTrue(generateProgram(p.copy(limitations="Боль")).isEmpty()) }
  @Test fun poorRecoveryBlocksPlan() { assertTrue(generateProgram(p.copy(recovery=1)).isEmpty()) }
