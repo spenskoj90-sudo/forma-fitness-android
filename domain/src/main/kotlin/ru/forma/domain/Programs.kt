@@ -54,6 +54,10 @@ fun suggestWeight(previous:Double,minReps:Int,target:Int,effort:Int,pain:Boolean
  if(recovery<3)return previous
  return if(minReps>=target&&effort<=7&&previous>0)kotlin.math.round(previous*1.05*10)/10 else previous
 }
+/** A light trial load per dumbbell when there is no recorded positive weight. */
+fun firstExerciseLoad(exercise:Exercise):Double =
+ if(exercise.equipment==Equipment.DUMBBELL) 1.0 else 0.0
+
 fun generateProgram(p:Profile,now:Long=System.currentTimeMillis(),place:TrainingPlace=TrainingPlace.COMBINED):List<TrainingDay>{
  if(!p.valid()||p.limitations.isNotBlank()||p.recovery<=1||p.active?.painReported==true)return emptyList()
  val gear=availableEquipment(p,place);val available=exerciseCatalog.filter{it.equipment in gear};val strengthDays=mutableListOf<Int>()
@@ -77,7 +81,22 @@ fun generateProgram(p:Profile,now:Long=System.currentTimeMillis(),place:Training
   val last=p.history.sortedByDescending{it.finishedMs}.firstOrNull{it.status==Phase.DONE&&it.sets.any{s->s.exerciseId==ex.id}}?.sets?.filter{it.exerciseId==ex.id}.orEmpty()
   val measurable=recordsExternalKilograms(ex.equipment)
   val previous=if(measurable)last.lastOrNull()?.weight?:0.0 else 0.0
-  val weight=if(measurable)suggestWeight(previous,if(last.size>=sets)last.minOf{it.reps}else 0,reps,last.maxOfOrNull{it.effort}?:10,last.any{it.pain}||holdProgression,p.recovery,returning) else 0.0
-  Prescription(ex,sets,reps,weight,if(p.primary==Goal.STRENGTH)120 else 90,"${p.primary.label}; ${p.experience.label}. "+if(!measurable)"Нагрузка не рассчитывается в кг: запишите повторения и сложность."else if(returning)"Возвращение: 2 подхода, 70% прошлого веса."else if(holdProgression)"Последнее силовое занятие остановлено: нагрузка не повышается."else if(weight>previous)"Все подходы выполнены: предлагается +5%, подтвердите вес."else"Вес сохранён, корректируйте по самочувствию.")
+  val hasBaseline=previous.isFinite()&&previous>0.0
+  val weight=when{
+   !measurable -> 0.0
+   !hasBaseline -> firstExerciseLoad(ex)
+   else -> suggestWeight(previous,if(last.size>=sets)last.minOf{it.reps}else 0,reps,
+    last.maxOfOrNull{it.effort}?:10,last.any{it.pain}||holdProgression,p.recovery,returning)
+  }
+  val reason=when{
+   !measurable -> "Вес в кг не рассчитывается. Запишите повторения и сложность."
+   !hasBaseline && weight>0.0 -> "Пробный вес. Если движение не получается плавно, возьмите гантель легче или замените упражнение."
+   !hasBaseline -> "Начните с минимального доступного веса и запишите его."
+   holdProgression || last.any{it.pain} -> "После остановки или боли нагрузка не повышается."
+   returning -> "Возвращение: 2 подхода, 70% прошлого веса."
+   weight>previous -> "Все подходы выполнены: предлагается +5%, подтвердите вес."
+   else -> "Ориентир по последнему записанному весу."
+  }
+  Prescription(ex,sets,reps,weight,if(p.primary==Goal.STRENGTH)120 else 90,reason)
  },explanation="Всё тело и доступные акценты. Место: ${place.label}. Силовые дни разделены отдыхом. Для двух гантелей записывается вес одной (без удвоения), для штанги — общий вес, для гири — одна гиря, для тренажёра — показание шкалы. Собственный вес и резинка в килограммы не переводятся.")}
 }

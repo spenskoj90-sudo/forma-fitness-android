@@ -55,7 +55,9 @@ class FormaGlassUiTest {
    MaterialTheme {
     CompositionLocalProvider(LocalFormaVisualOptions provides FormaVisualOptions(reducedMotion=true)) {
      Column(Modifier.width(260.dp).verticalScroll(rememberScrollState())) {
-      AuthoredTechniqueWalkthrough(ru.forma.domain.exerciseCatalog.first{it.id=="mat_plank"})
+      val plank=ru.forma.domain.exerciseCatalog.first{it.id=="mat_plank"}
+      OriginalVolumetricPreview(plank)
+      AuthoredTechniqueWalkthrough(plank)
      }
     }
    }

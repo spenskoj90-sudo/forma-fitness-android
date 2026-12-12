@@ -123,7 +123,7 @@ class JourneyTest{
    val vm=androidx.lifecycle.ViewModelProvider(composeRule.activity)[FormaViewModel::class.java]
    throw AssertionError("Initial profile save missing in Room: hasError=${vm.error.value!=null}",e)
   }
-  waitText("Твой путь к сильной и здоровой версии себя")
+  composeRule.waitUntil(20000){composeRule.onAllNodesWithTag("home-hero").fetchSemanticsNodes().isNotEmpty()}
   // Room may show the profile before DataStore updates the selection.
   // Assert the durable default from Room, independent of selection timing.
   assertEquals(setOf(1,3,5),runBlocking{app.repository.profiles.first().single().days})
@@ -151,7 +151,7 @@ class JourneyTest{
   screenshot("training-dark",expectedLight=false)
   composeRule.onAllNodesWithText("Начать тренировку").onFirst().performScrollTo().performClick()
   waitText("Пропустить этап");click("Пропустить этап");waitText("Подход выполнен")
-  composeRule.onAllNodesWithText("Текущий").onFirst().assertExists()
+  composeRule.onNodeWithText("Текущий подход").assertExists()
   composeRule.onNodeWithText("Боль / дискомфорт — стоп").assertIsDisplayed()
   composeRule.onNodeWithText("Пауза").assertIsDisplayed()
   // Large plan cards are not composed before the primary set action by default.
@@ -184,10 +184,8 @@ class JourneyTest{
   composeRule.onNodeWithText("Шаг 1 из 4").assertExists()
   click("Мышцы")
   waitText("Работа мышц")
-  composeRule.onNodeWithText("Спереди").assertExists()
-  composeRule.onNodeWithText("Сзади").assertExists()
-  composeRule.onNodeWithContentDescription("Условная схема спереди",substring=true).assertExists()
-  composeRule.onNodeWithContentDescription("Условная схема сзади",substring=true).assertExists()
+  composeRule.onNodeWithText("Основная группа:",substring=true).assertExists()
+  composeRule.onNodeWithTag("volume-preview-toggle").assertDoesNotExist()
   screenshot("workout-muscles-dark")
   click("Инструкция")
   waitText("Инструкция и ошибки")
@@ -326,10 +324,10 @@ class JourneyTest{
   waitText("Прогресс")
   composeRule.onNodeWithText("Прогресс").assertIsDisplayed()
   screenshot("progress-dark")
-  click("Главная");waitText("Твой путь к сильной и здоровой версии себя")
-  composeRule.onNodeWithText("Твой путь к сильной и здоровой версии себя").assertIsDisplayed()
+  click("Главная");composeRule.waitUntil(20000){composeRule.onAllNodesWithTag("home-hero").fetchSemanticsNodes().isNotEmpty()}
+  composeRule.onNodeWithTag("home-hero").assertIsDisplayed()
   screenshot("home-dark")
-  click("Главная");waitText("Твой путь к сильной и здоровой версии себя")
+  click("Главная");composeRule.waitUntil(20000){composeRule.onAllNodesWithTag("home-hero").fetchSemanticsNodes().isNotEmpty()}
   composeRule.onNodeWithTag("shortcut-body",useUnmergedTree=true).performScrollTo().performClick()
   waitText("Моё тело")
   composeRule.onNodeWithText("Моё тело").assertIsDisplayed()
